@@ -1,0 +1,81 @@
+# ======================================
+# Python
+# ======================================
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pdb
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+
+# ======================================
+# Virtual environment
+# ======================================
+venv/
+env/
+.venv/
+
+# ======================================
+# Logs & cache
+# ======================================
+*.log
+*.sqlite3
+pip-log.txt
+pip-delete-this-directory.txt
+.cache/
+.python_history
+
+# ======================================
+# Jupyter (nếu có)
+# ======================================
+.ipynb_checkpoints/
+
+# ======================================
+# IDE / Editor
+# ======================================
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ======================================
+# OS files
+# ======================================
+Thumbs.db
+.DS_Store
+
+# ======================================
+# Face Recognition Project Specific
+# ======================================
+# Dataset ảnh huấn luyện
+dataset/
+datasets/
+face_data/
+faces/
+
+# Model LBPH / Haar / backup
+models/
+trained_model.yml
+*.yml
+*.xml
+
+# Output images/videos
+output/
+outputs/
+*.jpg
+*.png
+*.mp4
+*.avi
+
+# Reports & exported files
+reports/
+*.xlsx
+*.csv
+
+# Temporary files
+tmp/
+temp/

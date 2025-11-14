@@ -1,0 +1,24 @@
+/* Dark Theme */
+QWidget { background: #0f172a; color: #e5e7eb; font-size: 14px; }
+#Card { background: #111827; border-radius: 12px; }
+QPushButton { background: #2563eb; color: #fff; border: 0; padding: 8px 14px; border-radius: 8px; }
+QPushButton:hover { background: #2b6ef2; }
+QPushButton:pressed { background: #1e4fd5; }
+QPushButton[secondary="true"] { background: #1f2937; color: #93c5fd; }
+QPushButton[secondary="true"]:hover { background: #273247; color: #a7d0ff; }
+QPushButton[secondary="true"]:pressed { background: #1a2232; }
+QPushButton:disabled { background: #374151; color: #9ca3af; }
+QLineEdit, QSpinBox, QComboBox, QTimeEdit, QDateEdit { background: #0b1220; border: 1px solid #1f2a44; border-radius: 8px; padding: 6px 8px; color: #e5e7eb; }
+/* Sidebar checked buttons */
+#Sidebar QPushButton { background: #1f2937; color: #cbd5e1; border-radius: 8px; padding: 8px 12px; }
+#Sidebar QPushButton:checked { background: #2563eb; color: #ffffff; }
+#Sidebar QPushButton:hover { background: #334155; }
+
+/* Tables */
+QAbstractItemView { color: #e5e7eb; selection-background-color: #1d4ed8; selection-color: #ffffff; }
+QTableWidget, QTableView { background: #0b1220; alternate-background-color: #0f172a; gridline-color: #1f2937; }
+QTableWidget::item, QTableView::item { color: #e5e7eb; }
+QTableWidget::item:selected, QTableView::item:selected { background: #1d4ed8; color: #ffffff; }
+QHeaderView::section { background: #1f2937; padding: 6px; border: none; color: #e5e7eb; }
+QTableCornerButton::section { background: #1f2937; border: none; }
+QProgressDialog { background: #111827; }

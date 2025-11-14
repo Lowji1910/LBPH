@@ -1,0 +1,10 @@
+/* Light Theme */
+QWidget { background: #f5f7fb; color: #222; font-size: 14px; }
+#Card { background: #ffffff; border-radius: 12px; }
+QPushButton { background: #2f80ed; color: #fff; border: 0; padding: 8px 14px; border-radius: 8px; }
+QPushButton[secondary="true"] { background: #e9eef8; color: #1e3a8a; }
+QPushButton:disabled { background: #c7d2fe; color: #f0f4ff; }
+QLineEdit, QSpinBox, QComboBox, QTimeEdit, QDateEdit { background: #fff; border: 1px solid #d7dce5; border-radius: 8px; padding: 6px 8px; }
+QTableWidget { background: #ffffff; gridline-color: #e5e7eb; }
+QHeaderView::section { background: #eef2ff; padding: 6px; border: none; }
+QProgressDialog { background: #ffffff; }
