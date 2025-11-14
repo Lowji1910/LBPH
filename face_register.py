@@ -5,6 +5,12 @@ import numpy as np
 from PIL import Image as PILImage, ImageDraw, ImageFont
 from db import add_employee, init_db, get_setting
 from utils import ensure_dirs, path_dataset, sanitize_name
+try:
+    # Optional for low-light flash overlay
+    from PyQt5 import QtWidgets, QtCore
+except Exception:
+    QtWidgets = None
+    QtCore = None
 
 
 def main():
@@ -43,6 +49,18 @@ def main():
     cap = cv2.VideoCapture(cam_index)
     if not cap.isOpened():
         raise RuntimeError(f"Không mở được camera {cam_index}")
+
+    # Setup OpenCV window properties early
+    cv2.namedWindow("Register Face", cv2.WINDOW_NORMAL)
+    try:
+        cv2.setWindowProperty("Register Face", cv2.WND_PROP_TOPMOST, 1)
+    except Exception:
+        pass
+    try:
+        cv2.resizeWindow("Register Face", 900, 640)
+        cv2.moveWindow("Register Face", 240, 120)
+    except Exception:
+        pass
 
     # Warm-up camera to avoid black frames
     for _ in range(10):
@@ -93,6 +111,68 @@ def main():
         return cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
     no_face_frames = 0
+
+    # Prepare optional PyQt flash overlay (full-screen, behind camera)
+    qt_app = None
+    flash = None
+    class FlashWindow:
+        def __init__(self):
+            self.enabled = False
+            self._win = None
+            self._anim = None
+            self._last_show_ts = 0.0
+        def ensure(self):
+            if self._win is not None:
+                return
+            w = QtWidgets.QWidget(None, QtCore.Qt.FramelessWindowHint)
+            w.setAttribute(QtCore.Qt.WA_TranslucentBackground, False)
+            w.setStyleSheet("background-color:#FFFFEE;")
+            screen = QtWidgets.QApplication.primaryScreen()
+            geo = screen.geometry() if screen else QtCore.QRect(0,0,1280,800)
+            w.setGeometry(geo)
+            w.setWindowOpacity(0.0)
+            self._win = w
+        def _fade(self, target: float, dur: int=150):
+            if self._win is None:
+                return
+            if self._anim is not None:
+                self._anim.stop()
+            anim = QtCore.QPropertyAnimation(self._win, b"windowOpacity")
+            anim.setDuration(max(1,dur))
+            anim.setStartValue(self._win.windowOpacity())
+            anim.setEndValue(max(0.0, min(1.0, target)))
+            anim.start(QtCore.QAbstractAnimation.DeleteWhenStopped)
+            self._anim = anim
+        def show(self):
+            if self._win is None:
+                return
+            if not self._win.isVisible():
+                self._win.showFullScreen()
+            self._fade(1.0, 150)
+            self._last_show_ts = cv2.getTickCount()/cv2.getTickFrequency()
+            self.enabled = True
+            try:
+                cv2.setWindowProperty("Register Face", cv2.WND_PROP_TOPMOST, 1)
+            except Exception:
+                pass
+        def hide(self):
+            if self._win is None:
+                return
+            self._fade(0.0, 150)
+            try:
+                QtCore.QTimer.singleShot(180, self._win.hide)
+            except Exception:
+                self._win.hide()
+            self.enabled = False
+
+    if QtWidgets is not None:
+        try:
+            qt_app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["reg_flash"])
+            flash = FlashWindow()
+            flash.ensure()
+        except Exception:
+            qt_app = None
+            flash = None
     while True:
         ret, frame = cap.read()
         if not ret or frame is None:
@@ -104,6 +184,35 @@ def main():
             gray = cv2.equalizeHist(gray)
         except Exception:
             pass
+        # Optional low-light flash logic
+        try:
+            brightness = float(gray.mean())
+        except Exception:
+            brightness = 128.0
+        try:
+            flash_cfg = (get_setting("low_light_flash", "1") or "1") == "1"
+        except Exception:
+            flash_cfg = True
+        if flash is not None and flash_cfg:
+            try:
+                now_s = cv2.getTickCount()/cv2.getTickFrequency()
+                if brightness < 60.0 and not flash.enabled:
+                    flash.show()
+                if flash.enabled and (brightness > 120.0 or (now_s - getattr(flash, "_last_show_ts", now_s)) > 0.6):
+                    flash.hide()
+            except Exception:
+                pass
+        elif flash is not None and flash.enabled:
+            try:
+                flash.hide()
+            except Exception:
+                pass
+        if qt_app is not None:
+            try:
+                qt_app.processEvents()
+            except Exception:
+                pass
+
         # Slightly more permissive detection
         faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(80, 80))
 

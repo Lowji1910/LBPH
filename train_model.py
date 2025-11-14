@@ -3,6 +3,8 @@ import numpy as np
 import os
 import json
 import argparse
+import sys
+import time
 from PIL import Image
 from typing import Dict, Tuple, List
 from utils import path_dataset, path_trainer_dir, path_trainer_file, path_users_json, ensure_dirs
@@ -73,6 +75,23 @@ def collect_dataset(dataset_root) -> Tuple[List[np.ndarray], List[int], Dict[int
 
     # RNG cố định để lấy mẫu ngẫu nhiên ổn định giữa các lần train
     rng = np.random.default_rng(42)
+    # Tính tổng số file sẽ xử lý (sau khi áp dụng limit-per-user)
+    total_files = 0
+    for emp_id, name, folder in parsed:
+        user_dir = os.path.join(dataset_root, folder)
+        all_files = []
+        for fname in os.listdir(user_dir):
+            fpath = os.path.join(user_dir, fname)
+            _, ext = os.path.splitext(fname.lower())
+            if ext in supported_exts and os.path.isfile(fpath):
+                all_files.append(fpath)
+        if args.limit_per_user is not None and args.limit_per_user > 0 and len(all_files) > args.limit_per_user:
+            total_files += args.limit_per_user
+        else:
+            total_files += len(all_files)
+
+    processed = 0
+    t0 = time.time()
     for emp_id, name, folder in parsed:
         user_dir = os.path.join(dataset_root, folder)
         # Lọc danh sách file ảnh hợp lệ
@@ -124,6 +143,14 @@ def collect_dataset(dataset_root) -> Tuple[List[np.ndarray], List[int], Dict[int
                 faces.append(roi)
                 ids.append(emp_to_label[emp_id])
 
+            # Progress output
+            processed += 1
+            try:
+                print(f"PROGRESS {processed}/{total_files}")
+                sys.stdout.flush()
+            except Exception:
+                pass
+
     if not faces:
         raise RuntimeError("Không thu thập được dữ liệu khuôn mặt nào từ dataset. Hãy kiểm tra đường dẫn và ảnh.")
 
@@ -131,6 +158,7 @@ def collect_dataset(dataset_root) -> Tuple[List[np.ndarray], List[int], Dict[int
 
 recognizer = cv2.face.LBPHFaceRecognizer_create(radius=args.radius, neighbors=args.neighbors, grid_x=args.grid_x, grid_y=args.grid_y)
 faces, ids, label_to_emp = collect_dataset(dataset_path)
+print(f"START_TRAIN {time.strftime('%Y-%m-%d %H:%M:%S')}")
 recognizer.train(faces, np.array(ids))
 recognizer.save(trainer_file)
 
@@ -142,4 +170,5 @@ try:
     out_size = os.path.getsize(trainer_file)
 except Exception:
     out_size = -1
+print(f"END_TRAIN {time.strftime('%Y-%m-%d %H:%M:%S')}")
 print(f"Training completed. Samples: {len(faces)} | Labels: {len(set(ids))} | Model: {trainer_file} ({out_size/1024/1024:.1f} MB) | users.json updated.")

@@ -30,6 +30,12 @@ class SettingsPage(QtWidgets.QWidget):
             self.cb_mirror.setChecked((get_setting("camera_mirror", "0") or "0") == "1")
         except Exception:
             self.cb_mirror.setChecked(False)
+        # Low-light flash toggle
+        self.cb_flash = QtWidgets.QCheckBox("Bật flash màn hình khi ánh sáng yếu (Low-light flash)")
+        try:
+            self.cb_flash.setChecked((get_setting("low_light_flash", "1") or "1") == "1")
+        except Exception:
+            self.cb_flash.setChecked(True)
         # Ngưỡng LBPH (conf càng nhỏ càng tốt) và số khung liên tiếp
         self.spin_thr = QtWidgets.QSpinBox()
         self.spin_thr.setRange(30, 120)
@@ -69,6 +75,7 @@ class SettingsPage(QtWidgets.QWidget):
         form.addRow("Ngưỡng LBPH (nhỏ = chặt)", self.spin_thr)
         form.addRow("Số khung liên tiếp", self.spin_hits)
         form.addRow("", self.cb_mirror)
+        form.addRow("", self.cb_flash)
         form.addRow("", btn_save)
 
         # Theme toggle (placeholder)
@@ -108,6 +115,7 @@ class SettingsPage(QtWidgets.QWidget):
     def save(self):
         set_setting("camera_index", str(int(self.spin_cam.value())))
         set_setting("camera_mirror", "1" if self.cb_mirror.isChecked() else "0")
+        set_setting("low_light_flash", "1" if self.cb_flash.isChecked() else "0")
         set_setting("work_start", self.time_start.time().toString("HH:mm"))
         set_setting("work_end", self.time_end.time().toString("HH:mm"))
         set_setting("lbph_threshold", str(int(self.spin_thr.value())))

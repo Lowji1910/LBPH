@@ -6,6 +6,7 @@ from typing import Optional
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from db import get_setting
+from utils import path_trainer_file, path_dataset, path_database
 
 
 class Card(QtWidgets.QFrame):
@@ -25,6 +26,15 @@ class DashboardPage(QtWidgets.QWidget):
         self._buf_out: str = ""
         self._buf_err: str = ""
         self._build_ui()
+        # Single clock timer
+        self._clock_timer = QtCore.QTimer(self)
+        self._clock_timer.timeout.connect(lambda: self.lbl_clock.setText(QtCore.QDateTime.currentDateTime().toString("HH:mm:ss")))
+        self._clock_timer.start(1000)
+        # Live status refresh timer
+        self._status_timer = QtCore.QTimer(self)
+        self._status_timer.timeout.connect(self.refresh_camera_status)
+        self._status_timer.start(5000)
+        # First populate immediately
         self.refresh_camera_status()
         # Pre-warm model để lần bấm đầu nhanh hơn
         QtCore.QTimer.singleShot(10, self._prewarm_model)
@@ -34,25 +44,75 @@ class DashboardPage(QtWidgets.QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(16)
 
-        # Status + controls
+        # Top status bar with clock
         top = Card()
-        hl = QtWidgets.QHBoxLayout()
+        top_l = QtWidgets.QHBoxLayout()
         self.lbl_status = QtWidgets.QLabel("Camera: Unknown")
-        self.lbl_status.setStyleSheet("font-size:16px;font-weight:600;color:#333;")
+        self.lbl_status.setStyleSheet("font-size:16px;font-weight:600;")
+        self.lbl_clock = QtWidgets.QLabel("")
+        self.lbl_clock.setStyleSheet("font-size:16px;font-weight:600;")
         self.spin_duration = QtWidgets.QSpinBox()
         self.spin_duration.setRange(2, 15)
         self.spin_duration.setValue(4)
-        self.btn_in = QtWidgets.QPushButton("Bắt đầu chấm công (Check-in)")
-        self.btn_out = QtWidgets.QPushButton("Check-out")
-        self.btn_in.clicked.connect(lambda: self.start_attendance("CHECKIN"))
-        self.btn_out.clicked.connect(lambda: self.start_attendance("CHECKOUT"))
-        hl.addWidget(self.lbl_status)
-        hl.addStretch(1)
-        hl.addWidget(QtWidgets.QLabel("Thời lượng (s)"))
-        hl.addWidget(self.spin_duration)
-        hl.addWidget(self.btn_in)
-        hl.addWidget(self.btn_out)
-        top.layout().addLayout(hl)
+        # Status chips container
+        chips = QtWidgets.QHBoxLayout()
+        chips.setSpacing(8)
+        def make_chip(text: str) -> QtWidgets.QLabel:
+            lab = QtWidgets.QLabel(text)
+            lab.setObjectName("Chip")
+            lab.setStyleSheet("QLabel#Chip { background:#1f2937; color:#e5e7eb; border-radius:12px; padding:6px 10px; }")
+            return lab
+        self.chip_model = make_chip("Model: -")
+        self.chip_cam = make_chip("Cam: -")
+        self.chip_db = make_chip("DB: -")
+        self.chip_ds = make_chip("Dataset: -")
+        chips.addWidget(self.chip_model)
+        chips.addWidget(self.chip_cam)
+        chips.addWidget(self.chip_db)
+        chips.addWidget(self.chip_ds)
+        top_l.addLayout(chips)
+        top_l.addStretch(1)
+        top_l.addWidget(self.lbl_status)
+        top_l.addStretch(1)
+        top_l.addWidget(QtWidgets.QLabel("Thời lượng (s)"))
+        top_l.addWidget(self.spin_duration)
+        # Manual refresh button
+        self.btn_refresh = QtWidgets.QPushButton("Refresh")
+        self.btn_refresh.setMinimumHeight(28)
+        self.btn_refresh.clicked.connect(self.refresh_camera_status)
+        top_l.addWidget(self.btn_refresh)
+        top_l.addWidget(self.lbl_clock)
+        top.layout().addLayout(top_l)
+
+        # Modern action cards
+        cards = Card()
+        cards_l = QtWidgets.QHBoxLayout()
+        def make_card(title: str, subtitle: str, icon: str, on_click):
+            w = QtWidgets.QFrame()
+            w.setObjectName("Card")
+            lay = QtWidgets.QVBoxLayout(w)
+            lay.setContentsMargins(18, 18, 18, 18)
+            lay.setSpacing(10)
+            icon_lbl = QtWidgets.QLabel(icon)
+            icon_lbl.setStyleSheet("font-size:28px;")
+            t = QtWidgets.QLabel(title)
+            t.setStyleSheet("font-size:18px;font-weight:700;")
+            s = QtWidgets.QLabel(subtitle)
+            s.setStyleSheet("color:#94a3b8;")
+            btn = QtWidgets.QPushButton(title)
+            btn.setMinimumHeight(40)
+            btn.clicked.connect(on_click)
+            lay.addWidget(icon_lbl)
+            lay.addWidget(t)
+            lay.addWidget(s)
+            lay.addStretch(1)
+            lay.addWidget(btn)
+            return w
+        self.card_in = make_card("Check-in", "Bắt đầu chấm công", "🕒", lambda: self.start_attendance("CHECKIN"))
+        self.card_out = make_card("Check-out", "Kết thúc ca", "✅", lambda: self.start_attendance("CHECKOUT"))
+        cards_l.addWidget(self.card_in, 1)
+        cards_l.addWidget(self.card_out, 1)
+        cards.layout().addLayout(cards_l)
 
         # Recent logs
         recent = Card()
@@ -62,12 +122,56 @@ class DashboardPage(QtWidgets.QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
         recent.layout().addWidget(self.table)
 
+        # Live logs (stdout/stderr) area
+        live = Card()
+        live.layout().addWidget(QtWidgets.QLabel("Live logs"))
+        self.logs = QtWidgets.QPlainTextEdit()
+        self.logs.setReadOnly(True)
+        self.logs.setMaximumBlockCount(500)
+        live.layout().addWidget(self.logs)
+
         root.addWidget(top)
+        root.addWidget(cards)
         root.addWidget(recent, 1)
+        root.addWidget(live)
 
     def refresh_camera_status(self):
         idx_str = get_setting("camera_index", "0") or "0"
         self.lbl_status.setText(f"Camera: Index {idx_str}")
+        # Update tooltips on cards
+        tip = f"Sử dụng camera index {idx_str}"
+        self.card_in.setToolTip(tip)
+        self.card_out.setToolTip(tip)
+        # Update chips
+        self.chip_cam.setText(f"Cam: {idx_str}")
+        # Model chip: size if exists
+        try:
+            tf = path_trainer_file()
+            if os.path.isfile(tf):
+                sz = os.path.getsize(tf)
+                self.chip_model.setText(f"Model: {sz/1024/1024:.1f} MB")
+            else:
+                self.chip_model.setText("Model: none")
+        except Exception:
+            self.chip_model.setText("Model: ?")
+        # DB chip
+        try:
+            dbp = path_database()
+            self.chip_db.setText("DB: OK" if os.path.isfile(dbp) else "DB: missing")
+        except Exception:
+            self.chip_db.setText("DB: ?")
+        # Dataset chip: count images
+        try:
+            ds = path_dataset()
+            files = 0
+            for r,_,fs in os.walk(ds):
+                for f in fs:
+                    if f.lower().endswith((".jpg",".jpeg",".png",".bmp")):
+                        files += 1
+            self.chip_ds.setText(f"Dataset: {files}")
+        except Exception:
+            self.chip_ds.setText("Dataset: ?")
+
 
     def _prewarm_model(self):
         if self.proc_prewarm is not None:
@@ -130,11 +234,14 @@ class DashboardPage(QtWidgets.QWidget):
         out = str(self.proc.readAllStandardOutput(), encoding="utf-8", errors="ignore")
         if out:
             self._buf_out += out
+            # Append to live logs
+            self.logs.appendPlainText(out.rstrip())
         for line in out.splitlines():
             self._handle_line(line.strip())
         err = str(self.proc.readAllStandardError(), encoding="utf-8", errors="ignore")
         if err:
             self._buf_err += err
+            self.logs.appendPlainText(err.rstrip())
         for line in err.splitlines():
             self._handle_line(line.strip())
 

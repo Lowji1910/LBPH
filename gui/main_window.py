@@ -7,6 +7,8 @@ from .dashboard import DashboardPage
 from .employees import EmployeesPage
 from .reports import ReportsPage
 from .settings import SettingsPage
+from .training import TrainingPage
+from .dataset_browser import DatasetBrowserPage
 
 try:
     from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas  # type: ignore
@@ -27,10 +29,11 @@ class Sidebar(QtWidgets.QFrame):
 
         self.btn_dashboard = self._make_btn("Tổng quan", "dashboard")
         self.btn_employees = self._make_btn("Nhân viên", "employees")
+        self.btn_training = self._make_btn("Training", "training")
         self.btn_reports = self._make_btn("Báo cáo", "reports")
         self.btn_settings = self._make_btn("Cài đặt", "settings")
 
-        for b in [self.btn_dashboard, self.btn_employees, self.btn_reports, self.btn_settings]:
+        for b in [self.btn_dashboard, self.btn_employees, self.btn_training, self.btn_reports, self.btn_settings]:
             lay.addWidget(b)
         lay.addStretch(1)
 
@@ -83,11 +86,13 @@ class MainWindow(QtWidgets.QMainWindow):
         # Pages
         self.page_dashboard = DashboardPage()
         self.page_employees = EmployeesPage()
+        self.page_training = TrainingPage()
         self.page_reports = ReportsPage()
         self.page_settings = SettingsPage()
 
         self.stack.addWidget(self.page_dashboard)
         self.stack.addWidget(self.page_employees)
+        self.stack.addWidget(self.page_training)
         self.stack.addWidget(self.page_reports)
         self.stack.addWidget(self.page_settings)
 
@@ -130,6 +135,7 @@ class MainWindow(QtWidgets.QMainWindow):
         mapping = {
             "dashboard": self.page_dashboard,
             "employees": self.page_employees,
+            "training": self.page_training,
             "reports": self.page_reports,
             "settings": self.page_settings,
         }

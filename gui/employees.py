@@ -75,6 +75,9 @@ class EmployeesPage(QtWidgets.QWidget):
         except Exception:
             pass
         self._build_ui()
+        # Data caches for filtering
+        self._all_rows = []
+        self._filtered_rows = []
         self.reload()
         # Debounce cờ cho việc Lưu ngay khi vừa mở form
         self._allow_submit: bool = True
@@ -88,22 +91,38 @@ class EmployeesPage(QtWidgets.QWidget):
         left = QtWidgets.QVBoxLayout()
         toolbar = QtWidgets.QHBoxLayout()
         self.btn_add = QtWidgets.QPushButton("Đăng ký nhân viên")
+        self.btn_refresh = QtWidgets.QPushButton("Refresh")
         self.btn_edit = QtWidgets.QPushButton("Sửa")
         self.btn_delete = QtWidgets.QPushButton("Xóa")
         self.btn_train = QtWidgets.QPushButton("Huấn luyện (Train)")
+        # Filters
+        self.e_filter_name = QtWidgets.QLineEdit()
+        self.e_filter_name.setPlaceholderText("Tìm theo họ tên…")
+        self.e_filter_dept = QtWidgets.QLineEdit()
+        self.e_filter_dept.setPlaceholderText("Lọc theo bộ phận…")
         self.btn_add.setProperty("secondary", True)
+        self.btn_refresh.setProperty("secondary", True)
         self.btn_edit.setProperty("secondary", True)
         self.btn_delete.setProperty("secondary", True)
         self.btn_train.setProperty("secondary", True)
         self.btn_add.clicked.connect(self.open_form)
+        self.btn_refresh.clicked.connect(self.reload)
         self.btn_edit.clicked.connect(self.edit_row)
         self.btn_delete.clicked.connect(self.delete_row)
         self.btn_train.clicked.connect(self.run_train_model)
+        # Filter inputs first
+        toolbar.addWidget(QtWidgets.QLabel("Lọc:"))
+        toolbar.addWidget(self.e_filter_name)
+        toolbar.addWidget(self.e_filter_dept)
         toolbar.addWidget(self.btn_add)
+        toolbar.addWidget(self.btn_refresh)
         toolbar.addWidget(self.btn_edit)
         toolbar.addWidget(self.btn_delete)
         toolbar.addWidget(self.btn_train)
         toolbar.addStretch(1)
+        # Live filter
+        self.e_filter_name.textChanged.connect(self._apply_filter)
+        self.e_filter_dept.textChanged.connect(self._apply_filter)
 
         self.table = QtWidgets.QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Mã NV", "Họ tên", "Bộ phận", "Tạo lúc"])
@@ -114,6 +133,21 @@ class EmployeesPage(QtWidgets.QWidget):
 
         left.addLayout(toolbar)
         left.addWidget(self.table, 1)
+
+        # Grid view (HRM-style) below table
+        grid_card = QtWidgets.QFrame()
+        grid_card.setObjectName("Card")
+        grid_l = QtWidgets.QVBoxLayout(grid_card)
+        grid_l.setContentsMargins(12,12,12,12)
+        grid_l.addWidget(QtWidgets.QLabel("Danh sách (dạng thẻ)"))
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.grid_container = QtWidgets.QWidget()
+        self.grid_flow = QtWidgets.QGridLayout(self.grid_container)
+        self.grid_flow.setContentsMargins(6,6,6,6)
+        self.grid_flow.setSpacing(12)
+        self.scroll.setWidget(self.grid_container)
+        grid_l.addWidget(self.scroll, 1)
 
         # Recent registrations section
         recent_card = QtWidgets.QFrame()
@@ -129,6 +163,7 @@ class EmployeesPage(QtWidgets.QWidget):
         recent_l.addWidget(self.reg_table)
 
         left.addWidget(recent_card)
+        left.addWidget(grid_card, 2)
 
         # Right slide panel: form
         self.panel = SlidePanel(self)
@@ -179,20 +214,146 @@ class EmployeesPage(QtWidgets.QWidget):
             # Keep panel aligned to right
             parent_rect = self.rect()
             self.panel.setGeometry(parent_rect.right() - self.panel.width(), 0, self.panel.width(), parent_rect.height())
+        # Recompute grid columns responsively
+        try:
+            self.reload_grid()
+        except Exception:
+            pass
 
     def reload(self):
+        # Fetch all employees and re-apply filters
         rows = list_employees()
+        self._all_rows = rows
+        # Reload recent registrations (independent of filter)
+        self.reload_registrations()
+        self._apply_filter()
+
+    def reload_grid(self):
+        # Clear grid
+        while self.grid_flow.count():
+            item = self.grid_flow.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+        rows = self._filtered_rows or []
+        # Compute columns responsive
+        cols = max(1, self.width() // 260)
+        r = c = 0
+        for emp in rows:
+            card = self._make_emp_card(emp)
+            self.grid_flow.addWidget(card, r, c)
+            c += 1
+            if c >= cols:
+                c = 0
+                r += 1
+        self.grid_container.adjustSize()
+
+    def _apply_filter(self):
+        name_q = (self.e_filter_name.text() or "").strip().lower()
+        dept_q = (self.e_filter_dept.text() or "").strip().lower()
+        def match(row):
+            try:
+                name_val = (row["name"] if row["name"] is not None else "").lower()
+            except Exception:
+                name_val = ""
+            try:
+                id_val = (row["employee_id"] if row["employee_id"] is not None else "").lower()
+            except Exception:
+                id_val = ""
+            try:
+                dept_val = (row["department"] if row["department"] is not None else "").lower()
+            except Exception:
+                dept_val = ""
+            ok_name = (not name_q) or (name_q in name_val) or (name_q in id_val)
+            ok_dept = (not dept_q) or (dept_q in dept_val)
+            return (not name_q or ok_name) and (not dept_q or ok_dept)
+        self._filtered_rows = [r for r in (self._all_rows or []) if match(r)]
+        # Update table
         self.table.setRowCount(0)
-        for r in rows:
+        for r in self._filtered_rows:
             row = self.table.rowCount()
             self.table.insertRow(row)
             self.table.setItem(row, 0, QtWidgets.QTableWidgetItem(r["employee_id"]))
             self.table.setItem(row, 1, QtWidgets.QTableWidgetItem(r["name"]))
             self.table.setItem(row, 2, QtWidgets.QTableWidgetItem(r["department"]))
             self.table.setItem(row, 3, QtWidgets.QTableWidgetItem(r["created_at"]))
+        # Update grid
+        try:
+            self.reload_grid()
+        except Exception:
+            pass
 
-        # Reload recent registrations
-        self.reload_registrations()
+    def _make_emp_card(self, emp_row: QtCore.QVariant) -> QtWidgets.QWidget:
+        emp_id = emp_row["employee_id"]
+        name = emp_row["name"]
+        dept = emp_row["department"] or ""
+        w = QtWidgets.QFrame()
+        w.setObjectName("Card")
+        lay = QtWidgets.QVBoxLayout(w)
+        lay.setContentsMargins(12,12,12,12)
+        lay.setSpacing(8)
+        # Avatar from dataset folder
+        av = QtWidgets.QLabel()
+        av.setAlignment(QtCore.Qt.AlignCenter)
+        av.setFixedHeight(120)
+        pix = self._first_avatar(emp_id, name)
+        if not pix.isNull():
+            pix = pix.scaled(160, 120, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
+        av.setPixmap(pix)
+        title = QtWidgets.QLabel(f"{name} ({emp_id})")
+        title.setStyleSheet("font-weight:700;")
+        sub = QtWidgets.QLabel(dept)
+        sub.setStyleSheet("color:#94a3b8;")
+        ds_cnt = self._dataset_count(emp_id, name)
+        meta = QtWidgets.QLabel(f"Số ảnh: {ds_cnt}")
+        btns = QtWidgets.QHBoxLayout()
+        b_retrain = QtWidgets.QPushButton("Retrain")
+        b_more = QtWidgets.QPushButton("Collect More")
+        b_retrain.setProperty("secondary", True)
+        b_more.setProperty("secondary", True)
+        b_retrain.clicked.connect(self.run_train_model)
+        b_more.clicked.connect(lambda: self._start_register(emp_id, name, dept))
+        btns.addWidget(b_retrain)
+        btns.addWidget(b_more)
+        lay.addWidget(av)
+        lay.addWidget(title)
+        lay.addWidget(sub)
+        lay.addWidget(meta)
+        lay.addLayout(btns)
+        return w
+
+    def _first_avatar(self, emp_id: str, name: str) -> QtGui.QPixmap:
+        ds = path_dataset()
+        safe_prefix = f"{sanitize_name(emp_id)}_"
+        user_dir = None
+        if os.path.isdir(ds):
+            for d in os.listdir(ds):
+                full = os.path.join(ds, d)
+                if os.path.isdir(full) and d.startswith(safe_prefix):
+                    user_dir = full
+                    break
+        if user_dir:
+            for f in os.listdir(user_dir):
+                if f.lower().endswith((".jpg",".jpeg",".png",".bmp")):
+                    return QtGui.QPixmap(os.path.join(user_dir, f))
+        return QtGui.QPixmap()
+
+    def _dataset_count(self, emp_id: str, name: str) -> int:
+        ds = path_dataset()
+        safe_prefix = f"{sanitize_name(emp_id)}_"
+        user_dir = None
+        cnt = 0
+        if os.path.isdir(ds):
+            for d in os.listdir(ds):
+                full = os.path.join(ds, d)
+                if os.path.isdir(full) and d.startswith(safe_prefix):
+                    user_dir = full
+                    break
+        if user_dir:
+            for f in os.listdir(user_dir):
+                if f.lower().endswith((".jpg",".jpeg",".png",".bmp")):
+                    cnt += 1
+        return cnt
 
     def reload_registrations(self):
         try:

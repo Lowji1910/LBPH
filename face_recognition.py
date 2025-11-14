@@ -12,6 +12,12 @@ from datetime import datetime
 from typing import Optional
 from db import record_attendance, get_employee, init_db, get_setting
 from utils import ensure_dirs
+try:
+    # Optional: used for soft screen flash in low light
+    from PyQt5 import QtWidgets, QtCore
+except Exception:
+    QtWidgets = None
+    QtCore = None
 
 parser = argparse.ArgumentParser(description="Face recognition attendance one-shot")
 parser.add_argument("--mode", choices=["CHECKIN", "CHECKOUT", "AUTO"], default="AUTO", help="Recognition mode")
@@ -46,6 +52,30 @@ try:
 except Exception:
     CLAHE = None
 
+def _apply_rounded_corners(img, radius: int = 12):
+    try:
+        h, w = img.shape[:2]
+        # Background color according to theme
+        try:
+            theme = (get_setting("theme", "Light") or "Light").strip().lower()
+        except Exception:
+            theme = "light"
+        bg = (15,23,42) if theme == "dark" else (240,240,240)  # BGR
+        mask = np.zeros((h, w), dtype=np.uint8)
+        # Draw rounded rectangle on mask
+        cv2.rectangle(mask, (radius, 0), (w-radius, h), 255, -1)
+        cv2.rectangle(mask, (0, radius), (w, h-radius), 255, -1)
+        cv2.circle(mask, (radius, radius), radius, 255, -1)
+        cv2.circle(mask, (w-radius, radius), radius, 255, -1)
+        cv2.circle(mask, (radius, h-radius), radius, 255, -1)
+        cv2.circle(mask, (w-radius, h-radius), radius, 255, -1)
+        out = img.copy()
+        # Paint outside with bg color
+        out[mask==0] = bg
+        return out
+    except Exception:
+        return img
+
 def _nms_boxes(boxes, iou_thr: float = 0.4):
     if not boxes:
         return []
@@ -69,6 +99,65 @@ def _nms_boxes(boxes, iou_thr: float = 0.4):
         order = order[inds + 1]
     return [tuple(map(int, boxes_np[idx])) for idx in keep]
 
+# ===== Soft screen flash overlay (optional, requires PyQt5) =====
+class FlashWindow:
+    def __init__(self):
+        self.enabled = False
+        self._win = None
+        self._anim = None
+        self._last_show_ts = 0.0
+        self._size_px = 0
+
+    def ensure_window(self):
+        if self._win is not None:
+            return
+        # No WindowStaysOnTopHint to keep it below the OpenCV (topmost) window
+        w = QtWidgets.QWidget(None, QtCore.Qt.FramelessWindowHint)
+        w.setAttribute(QtCore.Qt.WA_TranslucentBackground, False)
+        # Warm white to reduce glare
+        w.setStyleSheet("background-color: #FFFFEE;")
+        # Fullscreen geometry on primary screen
+        screen = QtWidgets.QApplication.primaryScreen()
+        geo = screen.geometry() if screen else QtCore.QRect(0,0,1280,800)
+        w.setGeometry(geo)
+        w.setWindowOpacity(0.0)
+        self._win = w
+
+    def fade_to(self, target_opacity: float, duration_ms: int = 150):
+        if self._win is None:
+            return
+        if self._anim is not None:
+            self._anim.stop()
+        anim = QtCore.QPropertyAnimation(self._win, b"windowOpacity")
+        anim.setDuration(max(1, duration_ms))
+        anim.setStartValue(self._win.windowOpacity())
+        anim.setEndValue(max(0.0, min(1.0, target_opacity)))
+        anim.start(QtCore.QAbstractAnimation.DeleteWhenStopped)
+        self._anim = anim
+
+    def show_flash(self):
+        if self._win is None:
+            return
+        if not self._win.isVisible():
+            # Cover entire screen for maximum effect
+            self._win.showFullScreen()
+        self.fade_to(1.0, 150)
+        self._last_show_ts = time.time()
+        self.enabled = True
+        # Ensure camera preview stays on top of the flash
+        try:
+            cv2.setWindowProperty("Face Recognition", cv2.WND_PROP_TOPMOST, 1)
+        except Exception:
+            pass
+
+    def hide_flash(self):
+        if self._win is None:
+            return
+        self.fade_to(0.0, 150)
+        # Delay hide slightly to let fade finish
+        QtCore.QTimer.singleShot(180, self._win.hide)
+        self.enabled = False
+
 ensure_dirs()
 init_db()
 
@@ -79,6 +168,11 @@ if '--init-only' in sys.argv or (hasattr(args, 'init_only') and args.init_only):
         # Gọi trực tiếp _init_recognizer để nạp model
         # Tạo tạm recognizer theo cùng logic
         def _direct_init():
+            # Guard model size first
+            if os.path.isfile(trainer_path):
+                sz = os.path.getsize(trainer_path)
+                if sz > 500 * 1024 * 1024:
+                    raise RuntimeError(f"Model quá lớn ({sz/1024/1024:.1f} MB).")
             try:
                 obj = cv2.face.LBPHFaceRecognizer_create()
             except AttributeError:
@@ -100,6 +194,17 @@ def _init_recognizer():
     global recognizer
     if recognizer is not None:
         return
+    # Guard model size to avoid freezing on huge files
+    try:
+        if os.path.isfile(trainer_path):
+            sz = os.path.getsize(trainer_path)
+            if sz > 500 * 1024 * 1024:
+                raise RuntimeError(
+                    f"Model quá lớn ({sz/1024/1024:.1f} MB). Hãy huấn luyện lại với tham số nhẹ (Settings/Training)."
+                )
+    except Exception as _e:
+        # If stat fails, continue; actual read will raise later if needed
+        pass
     try:
         recognizer_obj = cv2.face.LBPHFaceRecognizer_create()
     except AttributeError:
@@ -218,6 +323,18 @@ if not args.no_window:
     except Exception:
         pass
 
+# Optional: prepare PyQt application for flash overlay
+qt_app = None
+flash = None
+if not args.no_window and QtWidgets is not None:
+    try:
+        qt_app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["face_flash"])
+        flash = FlashWindow()
+        flash.ensure_window()
+    except Exception:
+        qt_app = None
+        flash = None
+
 # ===== Unicode text rendering using Pillow so Vietnamese displays correctly =====
 def _get_font(size: int = 22) -> ImageFont.FreeTypeFont:
     # Try common Windows fonts that support Vietnamese
@@ -273,6 +390,8 @@ start_time = time.time()
 recognized_once = False
 event_mode = args.mode if args.mode != "AUTO" else None  # "CHECKIN" | "CHECKOUT" | None
 frame_budget = args.frames if args.frames is not None and args.frames > 0 else None
+_last_ts = time.time()
+_fps = 0.0
 while running:
     ret, frame = cap.read()
     if not ret or frame is None or (isinstance(frame, np.ndarray) and frame.size == 0):
@@ -286,6 +405,38 @@ while running:
         mirror_on = False
     if mirror_on:
         frame = cv2.flip(frame, 1)
+    # Low-light detection and soft flash control (run early, independent of recognizer state)
+    try:
+        gray_luma = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        brightness = float(gray_luma.mean())
+    except Exception:
+        brightness = 128.0
+    # Check user setting to allow/disable low-light flash
+    try:
+        flash_cfg = (get_setting("low_light_flash", "1") or "1") == "1"
+    except Exception:
+        flash_cfg = True
+    if flash is not None and flash_cfg:
+        try:
+            if brightness < 60.0 and not flash.enabled:
+                flash.show_flash()
+            # Auto-hide when bright enough or after ~600ms
+            if flash.enabled and (brightness > 120.0 or (time.time() - flash._last_show_ts) > 0.6):
+                flash.hide_flash()
+        except Exception:
+            pass
+    elif flash is not None and flash.enabled:
+        # Force hide if user disabled
+        try:
+            flash.hide_flash()
+        except Exception:
+            pass
+    # Pump Qt events for smooth fade anim
+    if qt_app is not None:
+        try:
+            qt_app.processEvents()
+        except Exception:
+            pass
     # Hiển thị cửa sổ sớm và khởi tạo model lần đầu ở nền
     if recognizer is None:
         # Nếu có lỗi khi init ở nền, hiển thị và thoát
@@ -368,6 +519,10 @@ while running:
 
     faces_all = _nms_boxes(faces_all, 0.4)
 
+    now = time.time()
+    dt = max(1e-3, now - _last_ts)
+    _fps = 0.9 * _fps + 0.1 * (1.0 / dt)
+    _last_ts = now
     for (x,y,w,h) in faces_all:
         roi = gray[y:y+h, x:x+w]
         # Đồng bộ tiền xử lý với lúc train: CLAHE + resize
@@ -419,6 +574,24 @@ while running:
 
         frame = draw_text_unicode(frame, label, (x+5, max(20, y-10)), color=(0,255,0), size=22)
         cv2.rectangle(frame, (x,y), (x+w,y+h), (255,0,0), 2)
+        try:
+            thr = LBPH_THRESHOLD
+        except Exception:
+            thr = 55
+        low = thr
+        mid = thr + 20
+        if conf < low:
+            bar_color = (0,200,0)
+        elif conf < mid:
+            bar_color = (0,200,200)
+        else:
+            bar_color = (0,0,255)
+        bx, by = x, y+h+6
+        bw, bh = w, 8
+        cv2.rectangle(frame, (bx, by), (bx+bw, by+bh), (60,60,60), 1)
+        frac = max(0.0, min(1.0, (mid - min(conf, mid)) / float(max(1, mid - 0))))
+        fill_w = int(bw * frac)
+        cv2.rectangle(frame, (bx+1, by+1), (bx+1+fill_w, by+bh-1), bar_color, -1)
 
     # Draw countdown overlay and show (skip in headless)
     if not args.no_window:
@@ -428,9 +601,12 @@ while running:
         cv2.addWeighted(overlay, 0.4, frame, 0.6, 0, frame)
         msg = f"{event_mode or 'AUTO'} {remaining}s"
         frame = draw_text_unicode(frame, msg, (20, 45-20), color=(255,255,255), size=22)
+        fps_txt = f"{_fps:.1f} FPS"
+        frame = draw_text_unicode(frame, fps_txt, (frame.shape[1]-120, 20), color=(255,255,255), size=20)
 
         try:
-            cv2.imshow("Face Recognition", frame)
+            frame_show = _apply_rounded_corners(frame, 12)
+            cv2.imshow("Face Recognition", frame_show)
         except Exception as e:
             print(f"ERROR imshow failed: {e}")
             running = False
